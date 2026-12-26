@@ -138,13 +138,17 @@ async function play(root) {
           owner = requested;
         },
         release(requested) { if (owner === requested) owner = undefined; },
-        launchLocal(requested, options) {
-          return startLocalSession(root, requested, { players: options?.players, map: options?.map, launcher: findGame(root) });
+        async launchLocal(requested, options) {
+          const launcher = await findGame(root);
+          if (!services.length) throw new Error('The co-op launcher closed.');
+          return startLocalSession(root, requested, { players: options?.players, map: options?.map, launcher });
         },
       }));
     }
     if (!services.length) throw new Error('Install at least one co-op bridge first.');
-    if (!gameIsRunning(root)) {
+    const running = await gameIsRunning(root);
+    if (!services.length) return;
+    if (!running) {
       const game = launchGame(root);
       await new Promise((done, reject) => { game.once('error', reject); game.once('exit', done); });
     }
@@ -152,7 +156,7 @@ async function play(root) {
     let absent = 0;
     while (services.length && absent < 8) {
       await delay(1500);
-      absent = gameIsRunning(root) ? 0 : absent + 1;
+      absent = (await gameIsRunning(root)) ? 0 : absent + 1;
     }
   } finally {
     stop();
@@ -178,7 +182,7 @@ async function main() {
     const [mode, count, folder, map] = arguments_;
     if (!folder || !modeLimit(mode) || arguments_.length > 4) throw new Error('Run node coop.mjs help for usage.');
     const root = gameFolder(folder);
-    const session = await startLocalSession(root, mode, { players: Number(count), map: map === 'positions' ? false : map, launcher: findGame(root) });
+    const session = await startLocalSession(root, mode, { players: Number(count), map: map === 'positions' ? false : map, launcher: await findGame(root) });
     const stop = () => session.stop();
     process.once('SIGINT', stop);
     try { console.log(await session.done); } finally { process.removeListener('SIGINT', stop); }

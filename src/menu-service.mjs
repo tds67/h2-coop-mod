@@ -1,12 +1,14 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { modFolder, openBridge } from './bridge.mjs';
 import { hostLobby, joinLobby, makeCredentials } from './lobby.mjs';
 import { isTailnetIp, parseInvite, MENU_MS } from './protocol.mjs';
 
 const shell = 'powershell.exe';
+const runFile = promisify(execFile);
 const shellFlags = ['-NoProfile', '-NonInteractive', '-Command'];
 
 function clipboardCommand(command, input) {
@@ -251,18 +253,32 @@ export function launchGame(root) {
   return spawn(join(root, 'h2-mod.exe'), ['-singleplayer'], { cwd: root, stdio: 'ignore', windowsHide: false });
 }
 
-export function gameIsRunning(root) {
-  return findGame(root) !== 0;
+export async function gameIsRunning(root) {
+  return (await findGame(root)) !== 0;
 }
 
-export function findGame(root) {
-  const output = execFileSync(shell, [...shellFlags,
+async function listGames() {
+  const { stdout } = await runFile(shell, [...shellFlags,
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ' +
     'Get-Process -Name h2-mod -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)|$($_.Path)" }; exit 0'],
-  { encoding: 'utf8', timeout: 4000, windowsHide: true });
+  { encoding: 'utf8', signal: AbortSignal.timeout(15000), windowsHide: true });
+  return stdout;
+}
+
+export async function findGame(root, scan = listGames) {
+  // PowerShell can start slowly on Windows. Keep lobby updates running and
+  // never treat a timed-out check as permission to open a second game.
+  let output;
+  try {
+    output = await scan();
+  } catch (error) {
+    if (error.code !== 'ABORT_ERR') throw error;
+    output = await scan();
+  }
   const target = join(root, 'h2-mod.exe').toLowerCase();
   for (const line of output.split(/\r?\n/)) {
     const [id, path] = line.split('|');
-    if (path?.trim().toLowerCase() === target) return Number(id);
+    if (path?.trim().toLowerCase() === target && Number.isSafeInteger(Number(id)) && Number(id) > 0) return Number(id);
   }
   return 0;
 }

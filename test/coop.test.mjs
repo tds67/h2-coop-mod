@@ -10,7 +10,7 @@ import { checkBridge, gameFolder, installBridge, openBridge, RELEASE } from '../
 import { hostLobby, joinLobby, makeCredentials } from '../src/lobby.mjs';
 import { COMBAT_MAP, copyPosition, parseInvite, sharedMap, validEnemies, validPosition, validShot, validSnapshot, VERSION } from '../src/protocol.mjs';
 import { createRevives, lossReason } from '../src/revives.mjs';
-import { gameIsRunning, openMenuService } from '../src/menu-service.mjs';
+import { findGame, gameIsRunning, openMenuService } from '../src/menu-service.mjs';
 import { seatInputs } from '../src/local-play.mjs';
 
 const ADDRESS = '127.0.0.1';
@@ -724,11 +724,33 @@ test('Windows game bridge isolates installs, locks each mode and rejects stale o
   }
 });
 
+test('a slow game check retries once and matches the right installation', async () => {
+  const root = join(tmpdir(), 'H2 Test');
+  const timeout = Object.assign(new Error('Scan timed out'), { code: 'ABORT_ERR' });
+  let calls = 0;
+  const id = await findGame(root, async () => {
+    if (++calls === 1) throw timeout;
+    return `12|${join(root, 'other', 'h2-mod.exe')}\r\n34|${join(root, 'H2-Mod.exe')}\r\n`;
+  });
+  assert.equal(id, 34);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(findGame(root, async () => { calls++; throw timeout; }), timeout);
+  assert.equal(calls, 2);
+});
+
+test('Windows can check for H2 in a folder without a running game', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'h2-process-test-'));
+  t.after(() => rmSync(directory, { recursive: true }));
+  assert.equal(await gameIsRunning(directory), false);
+});
+
 test('the game menus can create, join, start and end a shared Pit lobby without terminal input', {
   skip: process.platform !== 'win32',
 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'h2-menu-test-'));
-  assert.equal(gameIsRunning(directory), false);
   const portSocket = createServer();
   portSocket.listen(0, ADDRESS);
   await once(portSocket, 'listening');
