@@ -1,0 +1,11 @@
+*.tmp
+*.log
+*.dmp
+*.zip
+*.zip.sha256
+*.pem
+*.key
+node_modules/
+.tds67-local-*/
+tds67_coop/
+minidumps/
